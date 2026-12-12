@@ -1,0 +1,48 @@
+name: Research verification
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  exact-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements.txt
+      - run: python -m unittest discover -s tests -v
+      - name: Exact arithmetic and symbolic checks
+        run: |
+          set -o pipefail
+          python verification/variance_check.py | tee /tmp/variance-results.txt
+          diff -u verification/results.txt /tmp/variance-results.txt
+
+  lean:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      MATHLIB_CACHE_GET_URL: https://cache.mathlib.org/mathlib4
+    steps:
+      - uses: actions/checkout@v4
+      - uses: leanprover/lean-action@v1
+        with:
+          lake-package-directory: lean
+          auto-config: false
+          use-mathlib-cache: false
+          use-github-cache: false
+      - run: lake exe cache get
+        working-directory: lean
+      - name: Compile and inspect axioms
+        working-directory: lean
+        run: |
+          set -o pipefail
+          lake env lean -DwarningAsError=true VarianceStability.lean | tee /tmp/lean-audit.txt
+          python3 ../verification/audit_axioms.py VarianceStability.lean /tmp/lean-audit.txt
